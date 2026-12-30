@@ -26,7 +26,7 @@ in production.
   key make sure a reservation is confirmed, and money refunded, at most once.
 - **No double booking under concurrency.** Found with a test that fires parallel requests
   for the same seat, then fixed with row locking. See [below](#the-double-booking-bug).
-- **Integration tests against real MySQL**, not mocks: 121 Jest + Supertest tests, run in CI
+- **Integration tests against real MySQL**, not mocks: 130 Jest + Supertest tests, run in CI
   against a MySQL 8.4 service container.
 - **Security and validation:** web sessions in an httpOnly cookie with CSRF protection,
   security headers (helmet), CORS restricted to the web app, rate limiting on login and
@@ -171,6 +171,21 @@ npm run dev
 
 All environment variables are documented in [`.env.example`](.env.example).
 
+### Automatic programme extension (`AUTO_SPORED`)
+
+The production site is a portfolio piece and needs a programme even when nobody adds screenings
+by hand. With `AUTO_SPORED=1`, on startup and then every 24 hours the server copies every active
+screening that has already started to the first future slot at the same time on the same weekday.
+It is off by default.
+
+- Film, room, price and duration stay the same. If several old screenings share a slot, the most
+  recent one is copied.
+- No copy is made if the room already has a screening starting at that time, even a cancelled
+  one, or if the copy would overlap another active screening.
+- Old screenings and reservations are never changed, and running it again creates no duplicates.
+- Cancelling a screening applies to that week only. The slot is created again the following week
+  from the older screenings.
+
 ## Tests
 
 The tests run against a real MySQL database called `cinema_test`, which is recreated on every
@@ -186,21 +201,22 @@ name does not end in `_test`, so a local `.env` can never point the tests at pro
 To use another server, set `TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USER`, `TEST_DB_PASSWORD`
 and `TEST_DB_NAME`.
 
-| Suite                        | Covers                                                             |
-| ---------------------------- | ------------------------------------------------------------------ |
-| `auth.test.js`               | login, wrong credentials, JWT middleware                           |
-| `screenings.test.js`         | programme listing, seat availability                               |
-| `reservations.test.js`       | booking, conflicts, invalid seats, cancelling, admin access        |
-| `payments.test.js`           | seat holds, invalid seats, past screenings, payment confirm        |
-| `concurrency.test.js`        | parallel requests for the same seat                                |
-| `started-screenings.test.js` | screenings that already started (time zones)                       |
-| `webhook.test.js`            | Stripe webhook: signature, repeated and concurrent events, refunds |
-| `validacija.test.js`         | request validation, 403 before validation                          |
-| `security.test.js`           | security headers, CORS, login rate limiting                        |
-| `health.test.js`             | `/health`, request IDs, 404 and malformed JSON                     |
-| `docs.test.js`               | docs, and that every documented route exists                       |
-| `upload.test.js`             | poster uploads: file types, disk write errors                      |
-| `seja.test.js`               | session cookie, /auth/me, logout, CSRF protection                  |
+| Suite                        | Covers                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| `auth.test.js`               | login, wrong credentials, JWT middleware                                   |
+| `screenings.test.js`         | programme listing, seat availability                                       |
+| `reservations.test.js`       | booking, conflicts, invalid seats, cancelling, admin access                |
+| `payments.test.js`           | seat holds, invalid seats, past screenings, payment confirm                |
+| `concurrency.test.js`        | parallel requests for the same seat                                        |
+| `started-screenings.test.js` | screenings that already started (time zones)                               |
+| `webhook.test.js`            | Stripe webhook: signature, repeated and concurrent events, refunds         |
+| `validacija.test.js`         | request validation, 403 before validation                                  |
+| `security.test.js`           | security headers, CORS, login rate limiting                                |
+| `health.test.js`             | `/health`, request IDs, 404 and malformed JSON                             |
+| `docs.test.js`               | docs, and that every documented route exists                               |
+| `upload.test.js`             | poster uploads: file types, disk write errors                              |
+| `seja.test.js`               | session cookie, /auth/me, logout, CSRF protection                          |
+| `spored.test.js`             | automatic programme extension: copies, duplicates, cancellations, overlaps |
 
 Other scripts: `npm run lint`, `npm run format`, `npm run format:check`.
 
@@ -257,6 +273,7 @@ All routes are prefixed with `/api`. 🔒 needs a session (cookie or `Authorizat
 │   ├── logger.js          pino logger
 │   ├── openapi.js         OpenAPI spec
 │   ├── time.js            current wall-clock time in the cinema's time zone
+│   ├── spored.js          automatic programme extension (AUTO_SPORED)
 │   ├── email.js           email templates and sending (Resend)
 │   ├── push.js            Expo push notifications
 │   ├── middleware/        JWT (auth.js) and admin role (admin.js) checks

@@ -27,7 +27,7 @@ nastal kot diplomska naloga in deluje v produkciji.
 - **Brez dvojnih rezervacij pri sočasnih zahtevkih.** Napako je razkril test, ki za isti
   sedež pošlje več zahtevkov hkrati, popravljena pa je z zaklepanjem vrstic. Glej
   [spodaj](#napaka-z-dvojno-rezervacijo).
-- **Integracijski testi proti pravi bazi MySQL**, ne proti nadomestkom: 121 testov z Jestom in
+- **Integracijski testi proti pravi bazi MySQL**, ne proti nadomestkom: 130 testov z Jestom in
   Supertestom, ki v CI tečejo proti MySQL 8.4.
 - **Varnost in validacija:** seja spletne aplikacije v piškotku httpOnly z zaščito pred CSRF,
   varnostne glave (helmet), CORS omejen na spletno stran, omejitev poskusov prijave in
@@ -173,6 +173,21 @@ npm run dev
 
 Vse spremenljivke okolja so opisane v [`.env.example`](.env.example).
 
+### Samodejno podaljševanje sporeda (`AUTO_SPORED`)
+
+Produkcijska stran je portfolio in mora imeti spored, tudi če predstav nihče ne dodaja ročno.
+Z `AUTO_SPORED=1` strežnik ob zagonu in nato vsakih 24 ur vsaki aktivni predstavi, ki se je že
+začela, ustvari kopijo ob isti uri in na isti dan v tednu, na prvem takem terminu v prihodnosti.
+Privzeto je izklopljeno.
+
+- Film, dvorana, cena in trajanje ostanejo enaki. Če ima isti termin več starih predstav, se
+  kopira najnovejša.
+- Kopija ne nastane, če v dvorani ob istem začetku že obstaja predstava, tudi odpovedana, ali če
+  bi se prekrivala z drugo aktivno predstavo.
+- Stare predstave in rezervacije se ne spremenijo, ponovni zagon pa ne ustvari dvojnikov.
+- Odpoved predstave velja samo za tisti teden. Naslednji teden termin spet nastane iz starejših
+  predstav.
+
 ## Testi
 
 Testi tečejo proti pravi bazi MySQL z imenom `cinema_test`, ki se ob vsakem zagonu ustvari na
@@ -202,6 +217,7 @@ zato lokalni `.env` testov nikoli ne more usmeriti na produkcijo. Za drug strež
 | `docs.test.js`               | dokumentacija in ujemanje dokumentiranih poti s kodo                        |
 | `upload.test.js`             | nalaganje plakatov: vrste datotek, napaka pri zapisu na disk                |
 | `seja.test.js`               | piškotek seje, /auth/me, odjava, zaščita pred CSRF                          |
+| `spored.test.js`             | samodejno podaljševanje sporeda: kopije, dvojniki, odpovedi, prekrivanja    |
 
 Druge skripte: `npm run lint`, `npm run format`, `npm run format:check`.
 
@@ -258,6 +274,7 @@ Vse poti se začnejo z `/api`. 🔒 zahteva prijavo (piškotek seje ali `Authori
 │   ├── logger.js          beleženje s pino
 │   ├── openapi.js         specifikacija OpenAPI
 │   ├── time.js            trenutni stenski čas v časovnem pasu kina
+│   ├── spored.js          samodejno podaljševanje sporeda (AUTO_SPORED)
 │   ├── email.js           predloge in pošiljanje e-pošte (Resend)
 │   ├── push.js            potisna obvestila Expo
 │   ├── middleware/        preverjanje JWT (auth.js) in vloge skrbnika (admin.js)
