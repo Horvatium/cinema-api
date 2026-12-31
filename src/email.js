@@ -299,6 +299,94 @@ const screeningDeletedEmail = (user, film, screening, refundInfo = {}) => {
     };
 };
 
+// Datum in ura predstave v enem izpisu, npr. "sobota, 13. marec 2027 ob 20:00"
+const formatTermin = (start_time) => {
+    const zacetek = new Date(start_time);
+    const datum = zacetek.toLocaleDateString('sl-SI', {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+        timeZone: 'UTC',
+    });
+    const ura = zacetek.toLocaleTimeString('sl-SI', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        timeZone: 'UTC',
+    });
+    return `${datum} ob ${ura}`;
+};
+
+// Obvestilo, ko kinematograf predstavo prestavi na drug dan, uro ali v drugo
+// dvorano. Rezervacija ostane potrjena.
+const screeningMovedEmail = (user, film, prej, zdaj) => ({
+    from: process.env.EMAIL_FROM,
+    to: user.email,
+    subject: `📅 Predstava je prestavljena — ${film}`,
+    html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px;
+            margin: 0 auto; background: #0a0a0a; color: #f0f0f0;
+            border-radius: 10px; overflow: hidden;">
+
+            <div style="background: #e50914; padding: 24px; text-align: center;">
+                <h1 style="margin: 0; color: white; font-size: 24px;">
+                    🎬 KinoPlex
+                </h1>
+            </div>
+
+            <div style="padding: 32px;">
+                <h2 style="color: #fff; margin-bottom: 8px;">
+                    Predstava je prestavljena
+                </h2>
+                <p style="color: #aaa; margin-bottom: 24px;">
+                    Pozdravljeni, ${user.first_name}, predstava, za katero imate
+                    rezervacijo, ima nov termin. Vaša rezervacija ostaja potrjena.
+                </p>
+
+                <div style="background: #1a1a1a; border-radius: 8px;
+                    padding: 20px; margin-bottom: 24px;">
+                    <h3 style="color: #e50914; margin: 0 0 16px 0;">
+                        Nov termin
+                    </h3>
+                    <table style="width: 100%; border-collapse: collapse;">
+                        <tr>
+                            <td style="color: #aaa; padding: 6px 0;">Film</td>
+                            <td style="color: #fff; font-weight: bold;">${film}</td>
+                        </tr>
+                        <tr>
+                            <td style="color: #aaa; padding: 6px 0;">Termin</td>
+                            <td style="color: #fff; font-weight: bold;">
+                                ${formatTermin(zdaj.start_time)}
+                            </td>
+                        </tr>
+                        <tr>
+                            <td style="color: #aaa; padding: 6px 0;">Dvorana</td>
+                            <td style="color: #fff; font-weight: bold;">${zdaj.room_name}</td>
+                        </tr>
+                        <tr>
+                            <td style="color: #aaa; padding: 6px 0;">Prej</td>
+                            <td style="color: #aaa;">
+                                ${formatTermin(prej.start_time)}, ${prej.room_name}
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+
+                <p style="color: #aaa; font-size: 14px;">
+                    Opravičujemo se za nevšečnosti.
+                </p>
+            </div>
+
+            <div style="background: #111; padding: 16px; text-align: center;">
+                <p style="color: #555; font-size: 12px; margin: 0;">
+                    KinoPlex · To sporočilo ste prejeli, ker imate rezervacijo
+                </p>
+            </div>
+        </div>
+    `,
+});
+
 // Povezava za potrditev elektronskega naslova ob registraciji
 const verifyEmailTemplate = (user, link) => ({
     from: process.env.EMAIL_FROM,
@@ -364,7 +452,7 @@ const sendEmail = async (mailOptions) => {
     }
 };
 
-// Navzven ponudimo samo štiri funkcije; predloge ostanejo skrite
+// Navzven ponudimo samo funkcije za pošiljanje; predloge ostanejo skrite
 module.exports = {
     sendReservationConfirmed: (user, film, screening, seats, total) =>
         sendEmail(reservationConfirmedEmail(user, film, screening, seats, total)),
@@ -374,6 +462,9 @@ module.exports = {
 
     sendScreeningDeleted: (user, film, screening, refundInfo) =>
         sendEmail(screeningDeletedEmail(user, film, screening, refundInfo)),
+
+    sendScreeningMoved: (user, film, prej, zdaj) =>
+        sendEmail(screeningMovedEmail(user, film, prej, zdaj)),
 
     sendVerifyEmail: (user, link) => sendEmail(verifyEmailTemplate(user, link)),
 };

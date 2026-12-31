@@ -235,7 +235,7 @@ module.exports = {
             parameters: [idParam('ID predstave')],
             put: {
                 tags: ['Predstave'],
-                summary: 'Urejanje predstave',
+                summary: 'Urejanje predstave; ob spremembi termina ali dvorane obvesti stranke',
                 security: prijavljen,
                 requestBody: telo('VnosPredstave'),
                 responses: {

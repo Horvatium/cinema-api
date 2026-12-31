@@ -6,7 +6,7 @@ const auth = require('../middleware/auth');
 const samoSkrbnik = require('../middleware/admin');
 const { validiraj, sheme } = require('../validacija');
 const { stenskiCasZdaj } = require('../time');
-const { sendScreeningDeleted } = require('../email');
+const { sendScreeningDeleted, sendScreeningMoved } = require('../email');
 const { sendPushNotification } = require('../push');
 const logger = require('../logger');
 
@@ -159,22 +159,69 @@ router.post('/', auth, samoSkrbnik, validiraj(sheme.predstava), async (req, res)
     }
 });
 
+const predstavaZaObvestilo = async (connection, id) => {
+    const [[predstava]] = await connection.query(
+        `SELECT screenings.*, films.title AS film_title, rooms.name AS room_name
+         FROM screenings
+         JOIN films ON screenings.film_id = films.id
+         JOIN rooms ON screenings.room_id = rooms.id
+         WHERE screenings.id = ?`,
+        [id]
+    );
+    return predstava;
+};
+
+const jePrestavljena = (prej, zdaj) =>
+    zdaj.room_id !== prej.room_id || zdaj.start_time.getTime() !== prej.start_time.getTime();
+
 // Prestavitev pomeni konec starega termina (dvorana, dan v tednu in ura). Na njem
 // ostane neaktivna predstava, zato ga src/spored.js ne nadaljuje. To ni odpoved:
 // vrstica nima rezervacij, nikogar ne obvesti in je noben seznam ne vrne.
-const ukiniStariTermin = async (connection, prej) => {
-    const [[zdaj]] = await connection.query(
-        'SELECT room_id, start_time FROM screenings WHERE id = ?',
-        [prej.id]
-    );
-    const prestavljena =
-        zdaj.room_id !== prej.room_id || zdaj.start_time.getTime() !== prej.start_time.getTime();
-    if (!prestavljena) return;
-
-    await connection.query(
+const ukiniStariTermin = (connection, prej) =>
+    connection.query(
         'INSERT INTO screenings (film_id, room_id, start_time, end_time, price, active) VALUES (?, ?, ?, ?, ?, 0)',
         [prej.film_id, prej.room_id, prej.start_time, prej.end_time, prej.price]
     );
+
+// Kupci s potrjeno rezervacijo; vsak samo enkrat, tudi če ima več rezervacij
+const kupciPredstave = async (connection, id) => {
+    const [kupci] = await connection.query(
+        `SELECT DISTINCT users.id, users.first_name, users.email, users.push_token
+         FROM reservations
+         JOIN users ON reservations.user_id = users.id
+         WHERE reservations.screening_id = ? AND reservations.status = 'confirmed'`,
+        [id]
+    );
+    return kupci;
+};
+
+// Kot pri odpovedi se na pošiljanje ne čaka; napake zabeležita email.js in push.js
+const obvestiOPrestavitvi = (kupci, prej, zdaj) => {
+    const zacetek = new Date(zdaj.start_time).toLocaleString('sl-SI', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'UTC',
+    });
+
+    for (const kupec of kupci) {
+        sendScreeningMoved(
+            { first_name: kupec.first_name, email: kupec.email },
+            zdaj.film_title,
+            prej,
+            zdaj
+        );
+        if (kupec.push_token) {
+            sendPushNotification(
+                kupec.push_token,
+                '📅 Predstava je prestavljena',
+                `${zdaj.film_title}: nov termin je ${zacetek}, ${zdaj.room_name}.`,
+                { type: 'screening_moved' }
+            );
+        }
+    }
 };
 
 // UREDI PREDSTAVO (samo admin)
@@ -217,6 +264,8 @@ router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async 
             }
         }
 
+        const prej = await predstavaZaObvestilo(connection, req.params.id);
+
         // Preveri, koliko rezervacij obstaja za to predstavo
         const [reservations] = await connection.query(
             `
@@ -236,9 +285,16 @@ router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async 
              WHERE id = ?`,
             [film_id, room_id, start_time, end_time, price, req.params.id]
         );
-        await ukiniStariTermin(connection, existing[0]);
+
+        const zdaj = await predstavaZaObvestilo(connection, req.params.id);
+        const prestavljena = jePrestavljena(prej, zdaj);
+        const kupci = prestavljena ? await kupciPredstave(connection, req.params.id) : [];
+        if (prestavljena) await ukiniStariTermin(connection, prej);
 
         await connection.commit();
+
+        // Šele po potrditvi transakcije, da obvestilo ne napove neshranjene spremembe
+        obvestiOPrestavitvi(kupci, prej, zdaj);
 
         res.json({
             message: 'Predstava uspešno posodobljena!',

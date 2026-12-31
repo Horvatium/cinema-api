@@ -27,7 +27,7 @@ nastal kot diplomska naloga in deluje v produkciji.
 - **Brez dvojnih rezervacij pri sočasnih zahtevkih.** Napako je razkril test, ki za isti
   sedež pošlje več zahtevkov hkrati, popravljena pa je z zaklepanjem vrstic. Glej
   [spodaj](#napaka-z-dvojno-rezervacijo).
-- **Integracijski testi proti pravi bazi MySQL**, ne proti nadomestkom: 139 testov z Jestom in
+- **Integracijski testi proti pravi bazi MySQL**, ne proti nadomestkom: 145 testov z Jestom in
   Supertestom, ki v CI tečejo proti MySQL 8.4.
 - **Varnost in validacija:** seja spletne aplikacije v piškotku httpOnly z zaščito pred CSRF,
   varnostne glave (helmet), CORS omejen na spletno stran, omejitev poskusov prijave in
@@ -187,7 +187,8 @@ prihodnosti. Privzeto je izklopljeno.
 - Če je najnovejša predstava v terminu odpovedana, se termin ne nadaljuje več. Znova se začne, ko
   skrbnik vanj ročno doda novo predstavo.
 - Če skrbnik predstavi spremeni dan, uro ali dvorano, se stari termin ukine, nadaljuje pa se novi.
-  Rezervacije ostanejo pri prestavljeni predstavi. Sprememba filma ali cene termina ne ukine.
+  Rezervacije ostanejo pri prestavljeni predstavi, kupci pa dobijo obvestilo o novem terminu.
+  Sprememba filma ali cene termina ne ukine.
 
 ## Testi
 
@@ -218,7 +219,7 @@ zato lokalni `.env` testov nikoli ne more usmeriti na produkcijo. Za drug strež
 | `docs.test.js`               | dokumentacija in ujemanje dokumentiranih poti s kodo                        |
 | `upload.test.js`             | nalaganje plakatov: vrste datotek, napaka pri zapisu na disk                |
 | `seja.test.js`               | piškotek seje, /auth/me, odjava, zaščita pred CSRF                          |
-| `prestavitev.test.js`        | prestavitev predstave: stari termin se ukine, brez obvestil in odpovedi     |
+| `prestavitev.test.js`        | prestavitev predstave: konec starega termina, obvestila kupcem              |
 | `spored.test.js`             | samodejno podaljševanje sporeda: kopije, dvojniki, odpovedi, prekrivanja    |
 
 Druge skripte: `npm run lint`, `npm run format`, `npm run format:check`.
