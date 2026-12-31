@@ -26,7 +26,7 @@ in production.
   key make sure a reservation is confirmed, and money refunded, at most once.
 - **No double booking under concurrency.** Found with a test that fires parallel requests
   for the same seat, then fixed with row locking. See [below](#the-double-booking-bug).
-- **Integration tests against real MySQL**, not mocks: 130 Jest + Supertest tests, run in CI
+- **Integration tests against real MySQL**, not mocks: 133 Jest + Supertest tests, run in CI
   against a MySQL 8.4 service container.
 - **Security and validation:** web sessions in an httpOnly cookie with CSRF protection,
   security headers (helmet), CORS restricted to the web app, rate limiting on login and
@@ -174,17 +174,16 @@ All environment variables are documented in [`.env.example`](.env.example).
 ### Automatic programme extension (`AUTO_SPORED`)
 
 The production site is a portfolio piece and needs a programme even when nobody adds screenings
-by hand. With `AUTO_SPORED=1`, on startup and then every 24 hours the server copies every active
-screening that has already started to the first future slot at the same time on the same weekday.
-It is off by default.
+by hand. With `AUTO_SPORED=1`, on startup and then every hour the server continues each slot,
+meaning the same room, weekday and time: the most recent screening that has already started in it
+is copied to the slot's first future date. It is off by default.
 
-- Film, room, price and duration stay the same. If several old screenings share a slot, the most
-  recent one is copied.
+- Film, room, price and duration stay the same.
 - No copy is made if the room already has a screening starting at that time, even a cancelled
   one, or if the copy would overlap another active screening.
 - Old screenings and reservations are never changed, and running it again creates no duplicates.
-- Cancelling a screening applies to that week only. The slot is created again the following week
-  from the older screenings.
+- If the most recent screening in a slot is cancelled, the slot is discontinued. It starts again
+  once an admin adds a new screening to it by hand.
 
 ## Tests
 

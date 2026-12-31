@@ -27,7 +27,7 @@ nastal kot diplomska naloga in deluje v produkciji.
 - **Brez dvojnih rezervacij pri sočasnih zahtevkih.** Napako je razkril test, ki za isti
   sedež pošlje več zahtevkov hkrati, popravljena pa je z zaklepanjem vrstic. Glej
   [spodaj](#napaka-z-dvojno-rezervacijo).
-- **Integracijski testi proti pravi bazi MySQL**, ne proti nadomestkom: 130 testov z Jestom in
+- **Integracijski testi proti pravi bazi MySQL**, ne proti nadomestkom: 133 testov z Jestom in
   Supertestom, ki v CI tečejo proti MySQL 8.4.
 - **Varnost in validacija:** seja spletne aplikacije v piškotku httpOnly z zaščito pred CSRF,
   varnostne glave (helmet), CORS omejen na spletno stran, omejitev poskusov prijave in
@@ -176,17 +176,16 @@ Vse spremenljivke okolja so opisane v [`.env.example`](.env.example).
 ### Samodejno podaljševanje sporeda (`AUTO_SPORED`)
 
 Produkcijska stran je portfolio in mora imeti spored, tudi če predstav nihče ne dodaja ročno.
-Z `AUTO_SPORED=1` strežnik ob zagonu in nato vsakih 24 ur vsaki aktivni predstavi, ki se je že
-začela, ustvari kopijo ob isti uri in na isti dan v tednu, na prvem takem terminu v prihodnosti.
-Privzeto je izklopljeno.
+Z `AUTO_SPORED=1` strežnik ob zagonu in nato vsako uro nadaljuje vsak termin, torej isto dvorano,
+dan v tednu in uro: najnovejšo predstavo, ki se je v njem že začela, kopira na prvi tak termin v
+prihodnosti. Privzeto je izklopljeno.
 
-- Film, dvorana, cena in trajanje ostanejo enaki. Če ima isti termin več starih predstav, se
-  kopira najnovejša.
+- Film, dvorana, cena in trajanje ostanejo enaki.
 - Kopija ne nastane, če v dvorani ob istem začetku že obstaja predstava, tudi odpovedana, ali če
   bi se prekrivala z drugo aktivno predstavo.
 - Stare predstave in rezervacije se ne spremenijo, ponovni zagon pa ne ustvari dvojnikov.
-- Odpoved predstave velja samo za tisti teden. Naslednji teden termin spet nastane iz starejših
-  predstav.
+- Če je najnovejša predstava v terminu odpovedana, se termin ne nadaljuje več. Znova se začne, ko
+  skrbnik vanj ročno doda novo predstavo.
 
 ## Testi
 

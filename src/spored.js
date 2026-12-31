@@ -1,7 +1,8 @@
 // Samodejno podaljševanje sporeda. Produkcijska stran je portfolio, zato mora
-// imeti predstave za naslednji teden, tudi če jih nihče ne dodaja ročno: vsaka
-// aktivna predstava, ki se je že začela, dobi kopijo ob isti uri in na isti dan
-// v tednu. Zažene jo server.js, če je AUTO_SPORED=1.
+// imeti predstave za naslednji teden, tudi če jih nihče ne dodaja ročno. Termin
+// (dvorana, dan v tednu in ura) se nadaljuje s kopijo svoje najnovejše že začete
+// predstave. Če je ta odpovedana, je termin ukinjen, dokler skrbnik vanj ne doda
+// nove predstave. Zažene jo server.js, če je AUTO_SPORED=1.
 const db = require('./db');
 const logger = require('./logger');
 const { stenskiCasZdaj } = require('./time');
@@ -34,26 +35,34 @@ const podaljsajSpored = async () => {
 
         const zdaj = stenskiCasZdaj();
 
-        // Najnovejše najprej: če ima isti termin več starih predstav, obvelja
-        // zadnja, torej s ceno in filmom, ki ju je skrbnik nazadnje nastavil
+        // Najnovejše najprej in tudi neaktivne: o terminu odloča samo njegova
+        // zadnja predstava, torej tudi, ali jo je skrbnik odpovedal
         const [pretekle] = await connection.query(
-            `SELECT film_id, room_id, start_time, end_time, price
+            `SELECT film_id, room_id, start_time, end_time, price, active
              FROM screenings
-             WHERE active = 1 AND start_time <= ?
+             WHERE start_time <= ?
              ORDER BY start_time DESC, id DESC`,
             [zdaj]
         );
 
-        // Tudi neaktivne: če je skrbnik predstavo na tem terminu odpovedal, je ne
-        // smemo ustvariti znova
+        // Tudi neaktivne: če je skrbnik prihodnjo predstavo na tem terminu
+        // odpovedal, je ne smemo ustvariti znova
         const [zasedeni] = await connection.query(
             'SELECT room_id, start_time, end_time, active FROM screenings WHERE end_time > ?',
             [zdaj]
         );
 
         const nove = [];
+        const obdelaniTermini = new Set();
         for (const p of pretekle) {
             const zacetek = naslednjiTermin(p.start_time, zdaj);
+
+            // Predstave istega termina imajo isti naslednji začetek
+            const termin = `${p.room_id}|${zacetek.getTime()}`;
+            if (obdelaniTermini.has(termin)) continue;
+            obdelaniTermini.add(termin);
+            if (!p.active) continue;
+
             const konec = new Date(zacetek.getTime() + (p.end_time - p.start_time));
 
             const zasedeno = zasedeni.some(

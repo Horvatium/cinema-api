@@ -112,6 +112,38 @@ describe('podaljsajSpored', () => {
         expect(rows.map((r) => [r.id, r.active])).toEqual([[odpovedana, 0]]);
     });
 
+    it('termin, ki mu je najnovejša predstava odpovedana, se ne nadaljuje', async () => {
+        await dodaj(cas(-DAN - 7 * DAN), { film: 1 });
+        await dodaj(cas(-DAN), { film: 1, aktivna: 0 });
+        // Ista ura v drugi dvorani in druga ura v isti dvorani sta druga termina
+        await dodaj(cas(-DAN - 7 * DAN), { film: 2, dvorana: 2 });
+        await dodaj(cas(-DAN - 7 * DAN + 5 * URA), { film: 3 });
+
+        expect(await podaljsajSpored()).toBe(2);
+        expect((await prihodnje()).map((r) => r.film_id)).toEqual([2, 3]);
+    });
+
+    it('ukinjen termin se nadaljuje, ko skrbnik vanj doda novo predstavo', async () => {
+        await dodaj(cas(-DAN - 14 * DAN), { film: 1 });
+        await dodaj(cas(-DAN - 7 * DAN), { film: 1, aktivna: 0 });
+        expect(await podaljsajSpored()).toBe(0);
+
+        await dodaj(cas(-DAN), { film: 4, cena: '9.50' });
+
+        expect(await podaljsajSpored()).toBe(1);
+        const [kopija] = await prihodnje();
+        expect(kopija).toMatchObject({ film_id: 4, price: '9.50', active: 1 });
+    });
+
+    it('nadomestna predstava ob istem začetku kot odpovedana ohrani termin', async () => {
+        const zacetek = cas(-DAN);
+        await dodaj(zacetek, { film: 1, aktivna: 0 });
+        await dodaj(zacetek, { film: 5 });
+
+        expect(await podaljsajSpored()).toBe(1);
+        expect((await prihodnje())[0].film_id).toBe(5);
+    });
+
     it('prekrivanje z aktivno predstavo prepreči kopijo samo v isti dvorani', async () => {
         const zacetek = cas(-DAN);
         await dodaj(zacetek, { dvorana: 1 });
