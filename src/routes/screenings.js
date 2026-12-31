@@ -159,22 +159,47 @@ router.post('/', auth, samoSkrbnik, validiraj(sheme.predstava), async (req, res)
     }
 });
 
+// Prestavitev pomeni konec starega termina (dvorana, dan v tednu in ura). Na njem
+// ostane neaktivna predstava, zato ga src/spored.js ne nadaljuje. To ni odpoved:
+// vrstica nima rezervacij, nikogar ne obvesti in je noben seznam ne vrne.
+const ukiniStariTermin = async (connection, prej) => {
+    const [[zdaj]] = await connection.query(
+        'SELECT room_id, start_time FROM screenings WHERE id = ?',
+        [prej.id]
+    );
+    const prestavljena =
+        zdaj.room_id !== prej.room_id || zdaj.start_time.getTime() !== prej.start_time.getTime();
+    if (!prestavljena) return;
+
+    await connection.query(
+        'INSERT INTO screenings (film_id, room_id, start_time, end_time, price, active) VALUES (?, ?, ?, ?, ?, 0)',
+        [prej.film_id, prej.room_id, prej.start_time, prej.end_time, prej.price]
+    );
+};
+
 // UREDI PREDSTAVO (samo admin)
 router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async (req, res) => {
     const { film_id, room_id, start_time, end_time, price } = req.body;
 
+    // Prestavitev in ukinitev starega termina se shranita skupaj ali pa sploh ne
+    const connection = await db.getConnection();
+
     try {
+        await connection.beginTransaction();
+
         // Preveri ali predstava obstaja
-        const [existing] = await db.query('SELECT * FROM screenings WHERE id = ? AND active = 1', [
-            req.params.id,
-        ]);
+        const [existing] = await connection.query(
+            'SELECT * FROM screenings WHERE id = ? AND active = 1 FOR UPDATE',
+            [req.params.id]
+        );
         if (existing.length === 0) {
+            await connection.rollback();
             return res.status(404).json({ message: 'Predstava ni najdena.' });
         }
 
         // Preveri morebitne konflikte, razen trenutne predstave
         if (room_id && start_time && end_time) {
-            const [conflicts] = await db.query(
+            const [conflicts] = await connection.query(
                 `
                 SELECT id FROM screenings
                 WHERE room_id = ? AND active = 1
@@ -185,6 +210,7 @@ router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async 
             );
 
             if (conflicts.length > 0) {
+                await connection.rollback();
                 return res.status(409).json({
                     message: 'Ta dvorana je v tem času že rezervirana.',
                 });
@@ -192,7 +218,7 @@ router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async 
         }
 
         // Preveri, koliko rezervacij obstaja za to predstavo
-        const [reservations] = await db.query(
+        const [reservations] = await connection.query(
             `
             SELECT COUNT(*) as count FROM reservations
             WHERE screening_id = ? AND status = 'confirmed'
@@ -200,7 +226,7 @@ router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async 
             [req.params.id]
         );
 
-        await db.query(
+        await connection.query(
             `UPDATE screenings SET
                 film_id = COALESCE(?, film_id),
                 room_id = COALESCE(?, room_id),
@@ -210,14 +236,20 @@ router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async 
              WHERE id = ?`,
             [film_id, room_id, start_time, end_time, price, req.params.id]
         );
+        await ukiniStariTermin(connection, existing[0]);
+
+        await connection.commit();
 
         res.json({
             message: 'Predstava uspešno posodobljena!',
             affectedReservations: reservations[0].count,
         });
     } catch (err) {
+        await connection.rollback();
         req.log.error(err);
         res.status(500).json({ message: 'Napaka na strežniku.' });
+    } finally {
+        connection.release();
     }
 });
 

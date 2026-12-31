@@ -36,12 +36,14 @@ const podaljsajSpored = async () => {
         const zdaj = stenskiCasZdaj();
 
         // Najnovejše najprej in tudi neaktivne: o terminu odloča samo njegova
-        // zadnja predstava, torej tudi, ali jo je skrbnik odpovedal
+        // zadnja predstava, torej tudi, ali jo je skrbnik odpovedal. Ob istem
+        // začetku ima prednost aktivna: skrbnik jo je lahko prestavil drugam in
+        // nazaj, prestavitev pa pusti na terminu neaktivno (routes/screenings.js)
         const [pretekle] = await connection.query(
             `SELECT film_id, room_id, start_time, end_time, price, active
              FROM screenings
              WHERE start_time <= ?
-             ORDER BY start_time DESC, id DESC`,
+             ORDER BY start_time DESC, active DESC, id DESC`,
             [zdaj]
         );
 
