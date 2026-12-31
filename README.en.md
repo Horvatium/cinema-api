@@ -26,7 +26,7 @@ in production.
   key make sure a reservation is confirmed, and money refunded, at most once.
 - **No double booking under concurrency.** Found with a test that fires parallel requests
   for the same seat, then fixed with row locking. See [below](#the-double-booking-bug).
-- **Integration tests against real MySQL**, not mocks: 145 Jest + Supertest tests, run in CI
+- **Integration tests against real MySQL**, not mocks: 150 Jest + Supertest tests, run in CI
   against a MySQL 8.4 service container.
 - **Security and validation:** web sessions in an httpOnly cookie with CSRF protection,
   security headers (helmet), CORS restricted to the web app, rate limiting on login and
@@ -187,6 +187,9 @@ is copied to the slot's first future date. It is off by default.
 - If an admin changes a screening's day, time or room, the old slot is discontinued and the new one
   continues. Reservations stay with the moved screening, and customers are notified of the new
   time. Changing the film or price does not end the slot.
+- When the room changes, confirmed reservations and those being paid for move to the seats with the
+  same label (D5 → D5). If the new room lacks any of them, the change is rejected, the admin gets
+  a list of the missing seats, and nothing is modified.
 
 ## Tests
 
@@ -218,7 +221,7 @@ and `TEST_DB_NAME`.
 | `docs.test.js`               | docs, and that every documented route exists                               |
 | `upload.test.js`             | poster uploads: file types, disk write errors                              |
 | `seja.test.js`               | session cookie, /auth/me, logout, CSRF protection                          |
-| `prestavitev.test.js`        | moving a screening: old slot ends, customers are notified                  |
+| `prestavitev.test.js`        | moving a screening: old slot ends, seats carry over, customers notified    |
 | `spored.test.js`             | automatic programme extension: copies, duplicates, cancellations, overlaps |
 
 Other scripts: `npm run lint`, `npm run format`, `npm run format:check`.

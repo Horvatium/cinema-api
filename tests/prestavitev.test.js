@@ -6,8 +6,9 @@ const app = require('../src/app');
 const email = require('../src/email');
 const push = require('../src/push');
 const { podaljsajSpored } = require('../src/spored');
+const { potrdiPlacilo } = require('../src/potrditev');
 const { resetData } = require('./db-utils');
-const { db, bearer, ADMIN_ID, CUSTOMER_ID } = require('./helpers');
+const { db, bearer, ADMIN_ID, CUSTOMER_ID, seatIds } = require('./helpers');
 
 // Prava predloga e-pošte (requireActual spodaj) pošilja prek tega nadomestka
 const mockPoslji = jest.fn(async () => ({ data: { id: 'test' }, error: null }));
@@ -63,13 +64,42 @@ const uredi = (id, sprememba) =>
 const prestavi = (id, zacetek, dvorana = 1) =>
     uredi(id, { film_id: 1, room_id: dvorana, start_time: zacetek, end_time: konec(zacetek) });
 
-const rezerviraj = async (kupec, status = 'confirmed') => {
+// Rezervira sedeže v dvorani 1; `minut` je veljavnost zadržanja (pending)
+const rezerviraj = async (kupec, sedezi, status = 'confirmed', minut = 10) => {
     const [r] = await db.query(
-        'INSERT INTO reservations (user_id, screening_id, status, total_price) VALUES (?, ?, ?, 7.00)',
-        [kupec, petkova, status]
+        `INSERT INTO reservations (user_id, screening_id, status, total_price, expires_at)
+         VALUES (?, ?, ?, ?, IF(? = 'pending', NOW() + INTERVAL ? MINUTE, NULL))`,
+        [kupec, petkova, status, 7 * sedezi.length, status, minut]
+    );
+    await db.query(
+        `INSERT INTO reservation_seats (reservation_id, seat_id)
+         SELECT ?, id FROM seats WHERE room_id = 1 AND CONCAT(row_label, seat_number) IN (?)`,
+        [r.insertId, sedezi]
     );
     return r.insertId;
 };
+
+// Sedeži rezervacije kot "dvorana oznaka"
+const sedeziRezervacije = async (id) => {
+    const [rows] = await db.query(
+        `SELECT CONCAT(room_id, ' ', row_label, seat_number) AS sedez
+         FROM reservation_seats JOIN seats ON seats.id = seat_id
+         WHERE reservation_id = ? ORDER BY row_label, seat_number`,
+        [id]
+    );
+    return rows.map((r) => r.sedez);
+};
+
+// Plačilo, kot ga Stripe sporoči za zadržanje
+const placaj = (rezervacija, kupec) =>
+    potrdiPlacilo(
+        {
+            id: 'pi_test',
+            amount: 1400,
+            metadata: { reservation_id: rezervacija, user_id: kupec, screening_id: petkova },
+        },
+        { info: jest.fn(), warn: jest.fn(), error: jest.fn() }
+    );
 
 const nicPoslano = () => {
     for (const poslji of [...Object.values(email), ...Object.values(push)]) {
@@ -107,7 +137,7 @@ afterAll(() => db.end());
 
 describe('prestavitev predstave', () => {
     it('s petka na soboto ohrani rezervacijo, petek pa se ne vrne', async () => {
-        const rezervacija = await rezerviraj(CUSTOMER_ID);
+        const rezervacija = await rezerviraj(CUSTOMER_ID, ['A1']);
 
         const res = await prestavi(petkova, SOBOTA);
         expect(res.status).toBe(200);
@@ -200,12 +230,84 @@ describe('prestavitev predstave', () => {
         expect(await spored()).toEqual(prej);
     });
 
+    describe('menjava dvorane', () => {
+        // Dvorana 1 ima vrste A-F po 10 sedežev, dvorana 2 pa A-E po 8
+
+        it('prenese D5 in D6 v novo dvorano, kjer ju nihče drug ne more kupiti', async () => {
+            const rezervacija = await rezerviraj(CUSTOMER_ID, ['D5', 'D6']);
+
+            expect((await prestavi(petkova, PETEK, 2)).status).toBe(200);
+            expect(await sedeziRezervacije(rezervacija)).toEqual(['2 D5', '2 D6']);
+
+            const { body: sedezi } = await request(app).get(`/api/screenings/${petkova}/seats`);
+            expect(sedezi).toHaveLength(40);
+            expect(
+                sedezi.filter((s) => s.status === 'taken').map((s) => s.row_label + s.seat_number)
+            ).toEqual(['D5', 'D6']);
+
+            const [d5, d6, d7] = await seatIds(2, 'D', [5, 6, 7]);
+            const kupi = (pot, sedez) =>
+                request(app)
+                    .post(pot)
+                    .set(bearer(ADMIN_ID, 'admin'))
+                    .send({ screening_id: petkova, seat_ids: [sedez] });
+            expect((await kupi('/api/reservations', d5)).status).toBe(409);
+            expect((await kupi('/api/payments/create-intent', d6)).status).toBe(409);
+            expect((await kupi('/api/reservations', d7)).status).toBe(201);
+        });
+
+        it('prenese tudi rezervacijo v teku plačila, ki se nato potrdi', async () => {
+            const zadrzanje = await rezerviraj(CUSTOMER_ID, ['D5', 'D6'], 'pending');
+
+            expect((await prestavi(petkova, PETEK, 2)).status).toBe(200);
+            expect(await sedeziRezervacije(zadrzanje)).toEqual(['2 D5', '2 D6']);
+
+            expect((await placaj(zadrzanje, CUSTOMER_ID)).izid).toBe('potrjena');
+            expect(await sedeziRezervacije(zadrzanje)).toEqual(['2 D5', '2 D6']);
+        });
+
+        it('brez sedeža v novi dvorani se zavrne in vse ostane nespremenjeno', async () => {
+            await rezerviraj(CUSTOMER_ID, ['D5', 'F2']);
+            await rezerviraj(ADMIN_ID, ['A10', 'A9'], 'pending');
+            await rezerviraj(ADMIN_ID, ['B1'], 'pending', -5);
+            const stanje = () =>
+                Promise.all(
+                    ['screenings', 'reservations', 'reservation_seats'].map(
+                        async (t) => (await db.query(`SELECT * FROM ${t} ORDER BY id`))[0]
+                    )
+                );
+            const prej = await stanje();
+
+            const res = await prestavi(petkova, SOBOTA, 2);
+
+            expect(res.status).toBe(409);
+            expect(res.body.message).toMatch(/Dvorana 2.*manjkajo.*: A9, A10, F2\.$/);
+            expect(await stanje()).toEqual(prej);
+            nicPoslano();
+        });
+
+        it('preklicana rezervacija menjave ne ovira', async () => {
+            await rezerviraj(CUSTOMER_ID, ['F10'], 'canceled');
+
+            expect((await prestavi(petkova, PETEK, 2)).status).toBe(200);
+        });
+
+        it('poteklo zadržanje menjave ne ovira, zapoznelo plačilo pa se vrne', async () => {
+            const poteklo = await rezerviraj(CUSTOMER_ID, ['F10'], 'pending', -5);
+
+            expect((await prestavi(petkova, PETEK, 2)).status).toBe(200);
+
+            expect((await placaj(poteklo, CUSTOMER_ID)).izid).toBe('vrnjeno');
+            expect(stripe.refunds.create).toHaveBeenCalledTimes(1);
+        });
+    });
+
     describe('obvestilo kupcem', () => {
         it('dobi vsak kupec s potrjeno rezervacijo enkrat, z novim terminom in dvorano', async () => {
-            await rezerviraj(CUSTOMER_ID);
-            await rezerviraj(CUSTOMER_ID);
+            await rezerviraj(CUSTOMER_ID, ['D6']);
+            await rezerviraj(CUSTOMER_ID, ['D5']);
             // Skrbnik je tu kupec brez žetona za potisna obvestila
-            await rezerviraj(ADMIN_ID);
+            await rezerviraj(ADMIN_ID, ['A1']);
 
             await prestavi(petkova, SOBOTA, 2);
 
@@ -225,6 +327,7 @@ describe('prestavitev predstave', () => {
                 expect(zdaj.start_time.toISOString()).toBe('2027-03-13T20:00:00.000Z');
                 expect(zdaj.room_name).toBe(dvorana.name);
             }
+            expect(klici.map((klic) => klic[4]).sort()).toEqual(['A1', 'D5, D6']);
 
             expect(push.sendPushNotification).toHaveBeenCalledTimes(1);
             const [zeton, naslov, besedilo] = push.sendPushNotification.mock.calls[0];
@@ -236,7 +339,7 @@ describe('prestavitev predstave', () => {
         });
 
         it('se pošlje tudi, če se spremeni samo dvorana ali samo ura', async () => {
-            await rezerviraj(CUSTOMER_ID);
+            await rezerviraj(CUSTOMER_ID, ['A1']);
 
             await prestavi(petkova, PETEK, 2);
             expect(email.sendScreeningMoved).toHaveBeenCalledTimes(1);
@@ -247,7 +350,7 @@ describe('prestavitev predstave', () => {
         });
 
         it('se ne pošlje ob spremembi samo filma ali cene', async () => {
-            await rezerviraj(CUSTOMER_ID);
+            await rezerviraj(CUSTOMER_ID, ['A1']);
 
             const res = await uredi(petkova, {
                 film_id: 2,
@@ -263,22 +366,22 @@ describe('prestavitev predstave', () => {
         });
 
         it('se ne pošlje za preklicane rezervacije in nedokončana plačila', async () => {
-            await rezerviraj(CUSTOMER_ID, 'canceled');
-            await rezerviraj(ADMIN_ID, 'pending');
+            await rezerviraj(CUSTOMER_ID, ['A1'], 'canceled');
+            await rezerviraj(ADMIN_ID, ['A2'], 'pending');
 
             expect((await prestavi(petkova, SOBOTA)).status).toBe(200);
             nicPoslano();
         });
 
         it('se ne pošlje, če je prestavitev zavrnjena', async () => {
-            await rezerviraj(CUSTOMER_ID);
+            await rezerviraj(CUSTOMER_ID, ['A1']);
             await dodaj(SOBOTA);
 
             expect((await prestavi(petkova, SOBOTA)).status).toBe(409);
             nicPoslano();
         });
 
-        it('v e-pošti navede nov termin, dvorano in prejšnji termin', async () => {
+        it('v e-pošti navede nov termin, dvorano, sedeže in prejšnji termin', async () => {
             process.env.RESEND_API_KEY = 're_test';
             process.env.EMAIL_FROM = 'kino@example.com';
             try {
@@ -288,7 +391,8 @@ describe('prestavitev predstave', () => {
                         { first_name: 'Ana', email: 'ana@example.com' },
                         'Arrival',
                         { start_time: new Date('2027-03-12T20:00:00Z'), room_name: 'Dvorana 1' },
-                        { start_time: new Date('2027-03-13T18:30:00Z'), room_name: 'Dvorana 2' }
+                        { start_time: new Date('2027-03-13T18:30:00Z'), room_name: 'Dvorana 2' },
+                        'D5, D6'
                     );
             } finally {
                 process.env.RESEND_API_KEY = '';
@@ -301,6 +405,8 @@ describe('prestavitev predstave', () => {
             expect(subject).toBe('📅 Predstava je prestavljena — Arrival');
             expect(html).toContain('sobota, 13. marec 2027 ob 18:30');
             expect(html).toContain('Dvorana 2');
+            expect(html).toMatch(/sedeži pa ostanejo isti/);
+            expect(html).toContain('D5, D6');
             expect(html).toContain('petek, 12. marec 2027 ob 20:00, Dvorana 1');
         });
     });

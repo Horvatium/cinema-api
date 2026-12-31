@@ -6,6 +6,7 @@ const auth = require('../middleware/auth');
 const samoSkrbnik = require('../middleware/admin');
 const { validiraj, sheme } = require('../validacija');
 const { stenskiCasZdaj } = require('../time');
+const { prenesiSedeze } = require('../seats');
 const { sendScreeningDeleted, sendScreeningMoved } = require('../email');
 const { sendPushNotification } = require('../push');
 const logger = require('../logger');
@@ -183,13 +184,22 @@ const ukiniStariTermin = (connection, prej) =>
         [prej.film_id, prej.room_id, prej.start_time, prej.end_time, prej.price]
     );
 
-// Kupci s potrjeno rezervacijo; vsak samo enkrat, tudi če ima več rezervacij
+// Kupci s potrjeno rezervacijo in njihovi sedeži; vsak samo enkrat, tudi če ima
+// več rezervacij
 const kupciPredstave = async (connection, id) => {
     const [kupci] = await connection.query(
-        `SELECT DISTINCT users.id, users.first_name, users.email, users.push_token
+        `SELECT users.id, users.first_name, users.email, users.push_token,
+                GROUP_CONCAT(
+                    CONCAT(seats.row_label, seats.seat_number)
+                    ORDER BY seats.row_label, seats.seat_number
+                    SEPARATOR ', '
+                ) AS sedezi
          FROM reservations
          JOIN users ON reservations.user_id = users.id
-         WHERE reservations.screening_id = ? AND reservations.status = 'confirmed'`,
+         LEFT JOIN reservation_seats ON reservation_seats.reservation_id = reservations.id
+         LEFT JOIN seats ON seats.id = reservation_seats.seat_id
+         WHERE reservations.screening_id = ? AND reservations.status = 'confirmed'
+         GROUP BY users.id`,
         [id]
     );
     return kupci;
@@ -211,7 +221,8 @@ const obvestiOPrestavitvi = (kupci, prej, zdaj) => {
             { first_name: kupec.first_name, email: kupec.email },
             zdaj.film_title,
             prej,
-            zdaj
+            zdaj,
+            kupec.sedezi
         );
         if (kupec.push_token) {
             sendPushNotification(
@@ -228,7 +239,8 @@ const obvestiOPrestavitvi = (kupci, prej, zdaj) => {
 router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async (req, res) => {
     const { film_id, room_id, start_time, end_time, price } = req.body;
 
-    // Prestavitev in ukinitev starega termina se shranita skupaj ali pa sploh ne
+    // Prestavitev, prenos sedežev in ukinitev starega termina se shranijo skupaj
+    // ali pa sploh ne
     const connection = await db.getConnection();
 
     try {
@@ -287,6 +299,19 @@ router.put('/:id', auth, samoSkrbnik, validiraj(sheme.predstavaPopravek), async 
         );
 
         const zdaj = await predstavaZaObvestilo(connection, req.params.id);
+
+        if (zdaj.room_id !== prej.room_id) {
+            const manjkajoci = await prenesiSedeze(connection, req.params.id, zdaj.room_id);
+            if (manjkajoci.length > 0) {
+                await connection.rollback();
+                return res.status(409).json({
+                    message:
+                        `Menjava dvorane ni mogoča. V novi dvorani (${zdaj.room_name}) ` +
+                        `manjkajo rezervirani sedeži: ${manjkajoci.join(', ')}.`,
+                });
+            }
+        }
+
         const prestavljena = jePrestavljena(prej, zdaj);
         const kupci = prestavljena ? await kupciPredstave(connection, req.params.id) : [];
         if (prestavljena) await ukiniStariTermin(connection, prej);

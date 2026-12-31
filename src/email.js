@@ -319,8 +319,9 @@ const formatTermin = (start_time) => {
 };
 
 // Obvestilo, ko kinematograf predstavo prestavi na drug dan, uro ali v drugo
-// dvorano. Rezervacija ostane potrjena.
-const screeningMovedEmail = (user, film, prej, zdaj) => ({
+// dvorano. Rezervacija ostane potrjena, oznake sedežev pa iste (glej
+// prenesiSedeze v seats.js).
+const screeningMovedEmail = (user, film, prej, zdaj, sedezi) => ({
     from: process.env.EMAIL_FROM,
     to: user.email,
     subject: `📅 Predstava je prestavljena — ${film}`,
@@ -341,7 +342,8 @@ const screeningMovedEmail = (user, film, prej, zdaj) => ({
                 </h2>
                 <p style="color: #aaa; margin-bottom: 24px;">
                     Pozdravljeni, ${user.first_name}, predstava, za katero imate
-                    rezervacijo, ima nov termin. Vaša rezervacija ostaja potrjena.
+                    rezervacijo, je prestavljena. Vaša rezervacija ostaja potrjena,
+                    vaši sedeži pa ostanejo isti.
                 </p>
 
                 <div style="background: #1a1a1a; border-radius: 8px;
@@ -363,6 +365,10 @@ const screeningMovedEmail = (user, film, prej, zdaj) => ({
                         <tr>
                             <td style="color: #aaa; padding: 6px 0;">Dvorana</td>
                             <td style="color: #fff; font-weight: bold;">${zdaj.room_name}</td>
+                        </tr>
+                        <tr>
+                            <td style="color: #aaa; padding: 6px 0;">Sedeži</td>
+                            <td style="color: #fff; font-weight: bold;">${sedezi}</td>
                         </tr>
                         <tr>
                             <td style="color: #aaa; padding: 6px 0;">Prej</td>
@@ -463,8 +469,8 @@ module.exports = {
     sendScreeningDeleted: (user, film, screening, refundInfo) =>
         sendEmail(screeningDeletedEmail(user, film, screening, refundInfo)),
 
-    sendScreeningMoved: (user, film, prej, zdaj) =>
-        sendEmail(screeningMovedEmail(user, film, prej, zdaj)),
+    sendScreeningMoved: (user, film, prej, zdaj, sedezi) =>
+        sendEmail(screeningMovedEmail(user, film, prej, zdaj, sedezi)),
 
     sendVerifyEmail: (user, link) => sendEmail(verifyEmailTemplate(user, link)),
 };
